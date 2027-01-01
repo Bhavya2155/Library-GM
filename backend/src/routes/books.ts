@@ -24,7 +24,7 @@ router.get('/isbn-prefixes', async (req, res) => {
       select: { isbn: true }
     });
 
-    const prefixMap = new Map<string, { maxNumber: number; count: number }>();
+    const prefixMap = new Map<string, { maxNumber: number; count: number; numbers: Set<number> }>();
     for (const b of books) {
       const isbn = String(b.isbn || '').trim();
       const match = isbn.match(/^([A-Za-z]+)-(\d+)$/);
@@ -34,20 +34,39 @@ router.get('/isbn-prefixes', async (req, res) => {
         const existing = prefixMap.get(prefix);
         if (existing) {
           existing.count += 1;
-          if (!isNaN(num) && num > existing.maxNumber) existing.maxNumber = num;
+          if (!isNaN(num) && num > 0) {
+            existing.numbers.add(num);
+            if (num > existing.maxNumber) existing.maxNumber = num;
+          }
         } else {
-          prefixMap.set(prefix, { maxNumber: isNaN(num) ? 0 : num, count: 1 });
+          const numbers = new Set<number>();
+          if (!isNaN(num) && num > 0) numbers.add(num);
+          prefixMap.set(prefix, { maxNumber: !isNaN(num) && num > 0 ? num : 0, count: 1, numbers });
         }
       }
     }
 
+    const MAX_VACANT_SCAN = 5000;
     const result = Array.from(prefixMap.entries())
-      .map(([prefix, stats]) => ({
-        prefix,
-        maxNumber: stats.maxNumber,
-        nextNumber: stats.maxNumber + 1,
-        count: stats.count
-      }))
+      .map(([prefix, stats]) => {
+        const vacantNumbers: number[] = [];
+        let vacantCount = 0;
+        const limit = Math.min(stats.maxNumber, MAX_VACANT_SCAN);
+        for (let i = 1; i < limit; i++) {
+          if (!stats.numbers.has(i)) {
+            vacantCount += 1;
+            if (vacantNumbers.length < 500) vacantNumbers.push(i);
+          }
+        }
+        return {
+          prefix,
+          maxNumber: stats.maxNumber,
+          nextNumber: stats.maxNumber + 1,
+          count: stats.count,
+          vacantCount,
+          vacantNumbers
+        };
+      })
       .sort((a, b) => a.prefix.localeCompare(b.prefix));
 
     res.json(result);

@@ -11,6 +11,8 @@ interface IsbnPrefixInfo {
   maxNumber: number;
   nextNumber: number;
   count: number;
+  vacantCount?: number;
+  vacantNumbers?: number[];
 }
 
 export default function Books() {
@@ -72,6 +74,7 @@ export default function Books() {
   const [isbnPrefix, setIsbnPrefix] = useState('');
   const [isbnNumber, setIsbnNumber] = useState('');
   const [originalIsbn, setOriginalIsbn] = useState('');
+  const [showAllVacant, setShowAllVacant] = useState(false);
 
   const getIsbnPrefix = (isbn: string): string => {
     const trimmed = String(isbn || '').trim();
@@ -140,6 +143,7 @@ export default function Books() {
 
   const handlePrefixChange = (nextPrefix: string) => {
     setIsbnPrefix(nextPrefix);
+    setShowAllVacant(false);
     if (!nextPrefix) {
       setIsbnNumber('');
       return;
@@ -303,6 +307,7 @@ export default function Books() {
                 onClick={() => {
                   setEditingId(null);
                   setOriginalIsbn('');
+                  setShowAllVacant(false);
                   if (activePrefixTab === 'Other') {
                     setIsbnPrefix('CUSTOM');
                     setIsbnNumber('');
@@ -421,7 +426,7 @@ export default function Books() {
 
         {showModal && createPortal(
           <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-[9999] p-4" onClick={() => setShowModal(false)}>
-            <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
                 <h3 className="text-lg font-bold text-slate-900">{editingId ? 'Edit Book' : 'Add New Book'}</h3>
                 <button type="button" onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-700 transition-colors bg-slate-100 hover:bg-slate-200 p-1.5 rounded-full"><X size={20} /></button>
@@ -458,13 +463,75 @@ export default function Books() {
                     />
                   </div>
                   {isbnPrefix && isbnPrefix !== 'CUSTOM' && (
-                    <div className="flex justify-between items-center text-[11px] px-1 text-slate-500">
-                      <span>
-                        ISBN: <strong className="text-indigo-600 font-mono">{isbnNumber ? `${isbnPrefix}${isbnNumber}` : `${isbnPrefix}?`}</strong>
-                      </span>
-                      {selectedPrefixInfo && (
-                        <span>Next available: <strong className="font-mono text-slate-700">{selectedPrefixInfo.nextNumber}</strong></span>
-                      )}
+                    <div className="space-y-2 pt-1">
+                      <div className="flex flex-wrap justify-between items-center gap-2 text-[11px] px-1 text-slate-500">
+                        <span>
+                          ISBN: <strong className="text-indigo-600 font-mono">{isbnNumber ? `${isbnPrefix}${isbnNumber}` : `${isbnPrefix}?`}</strong>
+                        </span>
+                        {selectedPrefixInfo && (
+                          <button
+                            type="button"
+                            onClick={() => setIsbnNumber(String(selectedPrefixInfo.nextNumber))}
+                            className={`px-2 py-0.5 rounded-md font-mono font-semibold border transition-colors cursor-pointer ${
+                              isbnNumber === String(selectedPrefixInfo.nextNumber)
+                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                            }`}
+                          >
+                            After last: {selectedPrefixInfo.nextNumber}
+                          </button>
+                        )}
+                      </div>
+                      {selectedPrefixInfo && (() => {
+                        const vacant = selectedPrefixInfo.vacantNumbers || [];
+                        const totalVacant = selectedPrefixInfo.vacantCount ?? vacant.length;
+                        if (vacant.length === 0) {
+                          return (
+                            <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-2.5 py-1.5">
+                              No vacant numbers — 1 to {selectedPrefixInfo.maxNumber} are all filled.
+                            </p>
+                          );
+                        }
+                        const visibleVacant = showAllVacant ? vacant : vacant.slice(0, 12);
+                        return (
+                          <div className="bg-amber-50/70 border border-amber-200/80 rounded-lg p-2 space-y-1.5">
+                            <div className="flex justify-between items-center text-[11px]">
+                              <span className="font-semibold text-amber-800">
+                                Vacant numbers ({totalVacant})
+                              </span>
+                              {vacant.length > 12 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowAllVacant((prev) => !prev)}
+                                  className="text-indigo-600 hover:text-indigo-800 font-medium cursor-pointer"
+                                >
+                                  {showAllVacant ? 'Show less' : `Show all (${vacant.length})`}
+                                </button>
+                              )}
+                            </div>
+                            <div className={`flex flex-wrap gap-1 ${showAllVacant ? 'max-h-24 overflow-y-auto pr-1 custom-scrollbar' : ''}`}>
+                              {visibleVacant.map((num) => {
+                                const isSelected = isbnNumber === String(num);
+                                return (
+                                  <button
+                                    key={num}
+                                    type="button"
+                                    onClick={() => setIsbnNumber(String(num))}
+                                    className={`px-2 py-0.5 rounded font-mono text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-amber-500 text-white border-amber-500'
+                                        : 'bg-white text-amber-800 border-amber-200 hover:bg-amber-100'
+                                    }`}
+                                    title={`Use ${isbnPrefix}${num}`}
+                                  >
+                                    {num}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
