@@ -5,6 +5,57 @@ import { auth, isAdmin } from '../middleware/auth';
 const router = express.Router();
 router.use(auth);
 
+const normalizeIsbn = (raw: string): string => {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.startsWith('CUSTOM-')) return trimmed;
+  const hyphenMatch = trimmed.match(/^([A-Za-z]+)-(\d+)$/);
+  if (hyphenMatch) return `${hyphenMatch[1].toUpperCase()}-${hyphenMatch[2]}`;
+  const noHyphenMatch = trimmed.match(/^([A-Za-z]+)(\d+)$/);
+  if (noHyphenMatch) return `${noHyphenMatch[1].toUpperCase()}-${noHyphenMatch[2]}`;
+  return trimmed;
+};
+
+router.get('/isbn-prefixes', async (req, res) => {
+  try {
+    const books = await prisma.book.findMany({
+      where: {
+        isbn: { not: { startsWith: 'CUSTOM-' } }
+      },
+      select: { isbn: true }
+    });
+
+    const prefixMap = new Map<string, { maxNumber: number; count: number }>();
+    for (const b of books) {
+      const isbn = String(b.isbn || '').trim();
+      const match = isbn.match(/^([A-Za-z]+)-(\d+)$/);
+      if (match) {
+        const prefix = `${match[1].toUpperCase()}-`;
+        const num = parseInt(match[2], 10);
+        const existing = prefixMap.get(prefix);
+        if (existing) {
+          existing.count += 1;
+          if (!isNaN(num) && num > existing.maxNumber) existing.maxNumber = num;
+        } else {
+          prefixMap.set(prefix, { maxNumber: isNaN(num) ? 0 : num, count: 1 });
+        }
+      }
+    }
+
+    const result = Array.from(prefixMap.entries())
+      .map(([prefix, stats]) => ({
+        prefix,
+        maxNumber: stats.maxNumber,
+        nextNumber: stats.maxNumber + 1,
+        count: stats.count
+      }))
+      .sort((a, b) => a.prefix.localeCompare(b.prefix));
+
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/', async (req, res) => {
   try {
     const { search, category, language, sortBy, sortOrder } = req.query;
@@ -54,9 +105,10 @@ router.get('/', async (req, res) => {
 router.post('/', isAdmin, async (req, res) => {
   try {
     const { title, author, isbn, category, language, quantity } = req.body;
+    const normalizedIsbn = normalizeIsbn(isbn);
     const book = await prisma.book.create({
       data: {
-        title, author, isbn, category, language: language || 'English', quantity: parseInt(quantity), availableCopies: parseInt(quantity)
+        title, author, isbn: normalizedIsbn, category, language: language || 'English', quantity: parseInt(quantity), availableCopies: parseInt(quantity)
       }
     });
     res.status(201).json({ ...book, _id: book.id });
@@ -75,11 +127,12 @@ router.put('/:id', isAdmin, async (req, res) => {
     if (!book) return res.status(404).json({ error: "Not found" });
     
     const qtyDiff = parseInt(quantity) - book.quantity;
+    const normalizedIsbn = normalizeIsbn(isbn);
     
     const updated = await prisma.book.update({
       where: { id: bookId },
       data: {
-        title, author, isbn, category, language: language || 'English',
+        title, author, isbn: normalizedIsbn, category, language: language || 'English',
         quantity: parseInt(quantity),
         availableCopies: book.availableCopies + qtyDiff
       }

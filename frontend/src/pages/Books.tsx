@@ -6,6 +6,13 @@ import { Plus, Search, Trash2, Pencil, X } from 'lucide-react';
 import Dropdown from '../components/Dropdown';
 import toast from 'react-hot-toast';
 
+interface IsbnPrefixInfo {
+  prefix: string;
+  maxNumber: number;
+  nextNumber: number;
+  count: number;
+}
+
 export default function Books() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -21,6 +28,7 @@ export default function Books() {
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   
   const { data: books = [], mutate, isLoading } = useSWR(`/books?search=${debouncedSearch}&sortBy=${sortBy}&sortOrder=${sortOrder}&category=${filterCategory}&language=${filterLanguage}`, { keepPreviousData: true });
+  const { data: isbnPrefixes = [], mutate: mutatePrefixes } = useSWR<IsbnPrefixInfo[]>('/books/isbn-prefixes');
   const [showModal, setShowModal] = useState(false);
   const sortOptions = [
     { value: '', label: 'Default' },
@@ -58,15 +66,50 @@ export default function Books() {
   ];
   const [form, setForm] = useState({ title: '', author: '', isbn: '', category: '', language: 'English', quantity: 1 });
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [isbnPrefix, setIsbnPrefix] = useState('');
+  const [isbnNumber, setIsbnNumber] = useState('');
+  const [originalIsbn, setOriginalIsbn] = useState('');
+
+  const selectedPrefixInfo = isbnPrefixes.find((p) => p.prefix === isbnPrefix);
+
+  const handlePrefixChange = (nextPrefix: string) => {
+    setIsbnPrefix(nextPrefix);
+    if (!nextPrefix) {
+      setIsbnNumber('');
+      return;
+    }
+    if (nextPrefix === 'CUSTOM') {
+      setIsbnNumber(editingId ? originalIsbn : '');
+      return;
+    }
+    if (editingId && originalIsbn) {
+      const origMatch = originalIsbn.match(/^([A-Za-z]+)-(\d+)$/);
+      if (origMatch && `${origMatch[1].toUpperCase()}-` === nextPrefix) {
+        setIsbnNumber(origMatch[2]);
+        return;
+      }
+    }
+    const info = isbnPrefixes.find((p) => p.prefix === nextPrefix);
+    setIsbnNumber(info ? String(info.nextNumber) : '');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const currentForm = { ...form };
+    const cleanNum = isbnNumber.trim();
+    if (!isbnPrefix || !cleanNum) {
+      toast.error('Please select an ISBN prefix and enter a number');
+      return;
+    }
+    const finalIsbn = isbnPrefix === 'CUSTOM' ? cleanNum : `${isbnPrefix}${cleanNum}`;
+    const currentForm = { ...form, isbn: finalIsbn };
     const isEdit = !!editingId;
     const editId = editingId;
     setShowModal(false);
     setForm({ title: '', author: '', isbn: '', category: '', language: 'English', quantity: 1 });
     setEditingId(null);
+    setIsbnPrefix('');
+    setIsbnNumber('');
+    setOriginalIsbn('');
 
     try {
       if (isEdit) {
@@ -82,6 +125,7 @@ export default function Books() {
         toast.success('Book added');
       }
       mutate();
+      mutatePrefixes();
     } catch (err: any) {
       mutate();
       toast.error(err.response?.data?.error || 'Error saving book');
@@ -89,10 +133,20 @@ export default function Books() {
   };
 
   const handleEdit = (book: any) => {
+    const rawIsbn = String(book.isbn || '').trim();
+    setOriginalIsbn(rawIsbn);
+    const match = rawIsbn.match(/^([A-Za-z]+)-(\d+)$/);
+    if (match) {
+      setIsbnPrefix(`${match[1].toUpperCase()}-`);
+      setIsbnNumber(match[2]);
+    } else {
+      setIsbnPrefix('CUSTOM');
+      setIsbnNumber(rawIsbn);
+    }
     setForm({
       title: book.title,
       author: book.author,
-      isbn: book.isbn,
+      isbn: rawIsbn,
       category: book.category,
       language: book.language || 'English',
       quantity: book.quantity
@@ -108,6 +162,7 @@ export default function Books() {
       await axios.delete(`/books/${id}`);
       toast.success('Book deleted');
       mutate();
+      mutatePrefixes();
     } catch (err: any) {
       mutate();
       toast.error('Error deleting book');
@@ -179,7 +234,14 @@ export default function Books() {
 
               {/* Always Visible Actions */}
               <button
-                onClick={() => { setEditingId(null); setForm({ title: '', author: '', isbn: '', category: '', language: 'English', quantity: 1 }); setShowModal(true); }}
+                onClick={() => {
+                  setEditingId(null);
+                  setOriginalIsbn('');
+                  setIsbnPrefix('');
+                  setIsbnNumber('');
+                  setForm({ title: '', author: '', isbn: '', category: '', language: 'English', quantity: 1 });
+                  setShowModal(true);
+                }}
                 className="bg-gradient-to-r from-indigo-500 to-indigo-600 hover:from-indigo-600 hover:to-indigo-700 text-white px-4 sm:px-5 py-2 rounded-xl font-medium flex items-center justify-center gap-2 shadow-md shadow-indigo-200 transition-all hover:-translate-y-0.5 shrink-0"
               >
                 <Plus size={20} /> <span>Add Book</span>
@@ -261,7 +323,45 @@ export default function Books() {
               <form onSubmit={handleSubmit} className="p-6 flex flex-col gap-4">
                 <input required placeholder="Title" className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500" value={form.title} onChange={e => setForm({...form, title: e.target.value})} />
                 <input required placeholder="Author" className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500" value={form.author} onChange={e => setForm({...form, author: e.target.value})} />
-                <input required placeholder="ISBN" className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500" value={form.isbn} onChange={e => setForm({...form, isbn: e.target.value})} />
+                <div className="space-y-1">
+                  <div className="flex gap-2">
+                    <select
+                      required
+                      aria-label="ISBN Prefix"
+                      className="w-28 shrink-0 px-3 py-2 border rounded-lg bg-white text-slate-700 font-mono text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500 outline-none"
+                      value={isbnPrefix}
+                      onChange={e => handlePrefixChange(e.target.value)}
+                    >
+                      <option value="">Prefix</option>
+                      {isbnPrefixes.map((p) => (
+                        <option key={p.prefix} value={p.prefix}>{p.prefix}</option>
+                      ))}
+                      {isbnPrefix && isbnPrefix !== 'CUSTOM' && !isbnPrefixes.some((p) => p.prefix === isbnPrefix) && (
+                        <option value={isbnPrefix}>{isbnPrefix}</option>
+                      )}
+                      <option value="CUSTOM">Custom</option>
+                    </select>
+                    <input
+                      required
+                      type={isbnPrefix && isbnPrefix !== 'CUSTOM' ? 'number' : 'text'}
+                      min={isbnPrefix && isbnPrefix !== 'CUSTOM' ? 1 : undefined}
+                      placeholder={isbnPrefix === 'CUSTOM' ? 'Full ISBN (e.g. 106)' : isbnPrefix ? 'Number' : 'Select prefix first'}
+                      className="flex-1 min-w-0 px-4 py-2 border rounded-lg font-mono text-sm focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500 outline-none"
+                      value={isbnNumber}
+                      onChange={e => setIsbnNumber(e.target.value)}
+                    />
+                  </div>
+                  {isbnPrefix && isbnPrefix !== 'CUSTOM' && (
+                    <div className="flex justify-between items-center text-[11px] px-1 text-slate-500">
+                      <span>
+                        ISBN: <strong className="text-indigo-600 font-mono">{isbnNumber ? `${isbnPrefix}${isbnNumber}` : `${isbnPrefix}?`}</strong>
+                      </span>
+                      {selectedPrefixInfo && (
+                        <span>Next available: <strong className="font-mono text-slate-700">{selectedPrefixInfo.nextNumber}</strong></span>
+                      )}
+                    </div>
+                  )}
+                </div>
                 <input required placeholder="Category" className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500" value={form.category} onChange={e => setForm({...form, category: e.target.value})} />
                 <input required placeholder="Language (e.g. English, Hindi)" className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500" value={form.language} onChange={e => setForm({...form, language: e.target.value})} />
                 <input required type="number" min="1" placeholder="Quantity" className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500" value={form.quantity} onChange={e => setForm({...form, quantity: parseInt(e.target.value)})} />
