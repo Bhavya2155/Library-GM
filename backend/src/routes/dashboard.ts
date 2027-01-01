@@ -6,16 +6,18 @@ const router = express.Router();
 
 router.get('/stats', auth, async (req, res) => {
   try {
-    const totalStudents = await db.student.count();
-    const booksAggr = await db.book.aggregate({
-      where: {
-        isbn: { not: { startsWith: 'ARCHIVED-' } }
-      },
-      _sum: {
-        quantity: true,
-        availableCopies: true
-      }
-    });
+    const [totalStudents, booksAggr] = await Promise.all([
+      db.student.count(),
+      db.book.aggregate({
+        where: {
+          isbn: { not: { startsWith: 'ARCHIVED-' } }
+        },
+        _sum: {
+          quantity: true,
+          availableCopies: true
+        }
+      })
+    ]);
     
     const totalCopies = booksAggr._sum.quantity || 0;
     const availableCopies = booksAggr._sum.availableCopies || 0;
@@ -63,46 +65,54 @@ router.get('/analytics', auth, async (req, res) => {
       }
     }
 
-    // Top Readers
-    const readersGroup = await db.issuedBook.groupBy({
-      by: ['studentId'],
-      _count: { studentId: true },
-      where: { studentId: { not: null }, ...dateFilter },
-      orderBy: { _count: { studentId: 'desc' } }
-    });
-    
+    // Run top readers & popular books aggregations in parallel (half the latency)
+    const [readersGroup, booksGroup] = await Promise.all([
+      db.issuedBook.groupBy({
+        by: ['studentId'],
+        _count: { studentId: true },
+        where: { studentId: { not: null }, ...dateFilter },
+        orderBy: { _count: { studentId: 'desc' } }
+      }),
+      db.issuedBook.groupBy({
+        by: ['bookId'],
+        _count: { bookId: true },
+        where: { ...dateFilter },
+        orderBy: { _count: { bookId: 'desc' } },
+        take: 20
+      })
+    ]);
+
     const studentIds = readersGroup.map(g => g.studentId as number);
-    const students = await db.student.findMany({
-      where: { id: { in: studentIds } },
-      select: { id: true, name: true, studentId: true }
-    });
-    
+    const bookIds = booksGroup.map(g => g.bookId);
+
+    const [students, books] = await Promise.all([
+      studentIds.length > 0
+        ? db.student.findMany({
+            where: { id: { in: studentIds } },
+            select: { id: true, name: true, studentId: true }
+          })
+        : Promise.resolve([]),
+      bookIds.length > 0
+        ? db.book.findMany({
+            where: { id: { in: bookIds } },
+            select: { id: true, title: true }
+          })
+        : Promise.resolve([])
+    ]);
+
+    const studentMap = new Map(students.map(s => [s.id, s]));
     const topReaders = readersGroup.map(g => {
-      const student = students.find(s => s.id === g.studentId);
-      return { 
-        name: student?.name || 'Unknown', 
+      const student = studentMap.get(g.studentId as number);
+      return {
+        name: student?.name || 'Unknown',
         studentId: student?.studentId || 'N/A',
-        count: g._count.studentId 
+        count: g._count.studentId
       };
     });
 
-    // Popular Books
-    const booksGroup = await db.issuedBook.groupBy({
-      by: ['bookId'],
-      _count: { bookId: true },
-      where: { ...dateFilter },
-      orderBy: { _count: { bookId: 'desc' } },
-      take: 20 // Limit to top 20 popular books
-    });
-
-    const bookIds = booksGroup.map(g => g.bookId);
-    const books = await db.book.findMany({
-      where: { id: { in: bookIds } },
-      select: { id: true, title: true }
-    });
-
+    const bookMap = new Map(books.map(b => [b.id, b]));
     const popularBooks = booksGroup.map(g => {
-      const book = books.find(b => b.id === g.bookId);
+      const book = bookMap.get(g.bookId);
       return {
         title: book?.title || 'Unknown',
         count: g._count.bookId

@@ -19,19 +19,19 @@ export default function Books() {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(search), 300);
+    const timer = setTimeout(() => setDebouncedSearch(search), 80);
     return () => clearTimeout(timer);
   }, [search]);
   const [sortConfig, setSortConfig] = useState('');
-  const sortBy = sortConfig ? sortConfig.split('-')[0] : '';
-  const sortOrder = sortConfig ? sortConfig.split('-')[1] : 'asc';
   const [filterCategory, setFilterCategory] = useState('All');
   const [filterLanguage, setFilterLanguage] = useState('All');
   const [activePrefixTab, setActivePrefixTab] = useState('All');
+  const [visibleCount, setVisibleCount] = useState(60);
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
-  
-  const { data: books = [], mutate, isLoading } = useSWR(`/books?search=${debouncedSearch}&sortBy=${sortBy}&sortOrder=${sortOrder}&category=${filterCategory}&language=${filterLanguage}`, { keepPreviousData: true });
-  const { data: isbnPrefixes = [], mutate: mutatePrefixes } = useSWR<IsbnPrefixInfo[]>('/books/isbn-prefixes');
+
+  // Single shared SWR cache key with Circulation — instant 0ms search, filter, sort & tabs
+  const { data: books = [], mutate, isLoading } = useSWR<any[]>('/books', { keepPreviousData: true });
+  const mutatePrefixes = () => {};
   const [showModal, setShowModal] = useState(false);
   const sortOptions = [
     { value: '', label: 'Default (ISBN Asc)' },
@@ -95,6 +95,81 @@ export default function Books() {
     return String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
   };
 
+  // Reset chunk size whenever filters/search/tab change for instant rendering
+  useEffect(() => {
+    setVisibleCount(60);
+  }, [debouncedSearch, filterCategory, filterLanguage, activePrefixTab, sortConfig]);
+
+  // Compute all ISBN prefixes, next numbers, and vacant gap numbers locally (0ms, zero extra API calls)
+  const isbnPrefixes = useMemo<IsbnPrefixInfo[]>(() => {
+    const prefixMap = new Map<string, { maxNumber: number; count: number; numbers: Set<number> }>();
+    for (const b of books) {
+      const isbn = String(b.isbn || '').trim();
+      const match = isbn.match(/^([A-Za-z]+)-(\d+)$/);
+      if (match) {
+        const prefix = `${match[1].toUpperCase()}-`;
+        const num = parseInt(match[2], 10);
+        const existing = prefixMap.get(prefix);
+        if (existing) {
+          existing.count += 1;
+          if (!isNaN(num) && num > 0) {
+            existing.numbers.add(num);
+            if (num > existing.maxNumber) existing.maxNumber = num;
+          }
+        } else {
+          const numbers = new Set<number>();
+          if (!isNaN(num) && num > 0) numbers.add(num);
+          prefixMap.set(prefix, { maxNumber: !isNaN(num) && num > 0 ? num : 0, count: 1, numbers });
+        }
+      }
+    }
+    const MAX_VACANT_SCAN = 5000;
+    return Array.from(prefixMap.entries())
+      .map(([prefix, stats]) => {
+        const vacantNumbers: number[] = [];
+        let vacantCount = 0;
+        const limit = Math.min(stats.maxNumber, MAX_VACANT_SCAN);
+        for (let i = 1; i < limit; i++) {
+          if (!stats.numbers.has(i)) {
+            vacantCount += 1;
+            if (vacantNumbers.length < 500) vacantNumbers.push(i);
+          }
+        }
+        return {
+          prefix,
+          maxNumber: stats.maxNumber,
+          nextNumber: stats.maxNumber + 1,
+          count: stats.count,
+          vacantCount,
+          vacantNumbers
+        };
+      })
+      .sort((a, b) => a.prefix.localeCompare(b.prefix));
+  }, [books]);
+
+  // Apply search, category, and language filters locally in memory (instant 0ms response)
+  const filteredBooks = useMemo(() => {
+    const searchTerms = debouncedSearch
+      ? debouncedSearch.replace(/[.,]/g, ' ').trim().toLowerCase().split(/\s+/).filter(Boolean)
+      : [];
+    const catFilter = filterCategory !== 'All' ? filterCategory.toLowerCase() : '';
+    const langFilter = filterLanguage !== 'All' ? filterLanguage.toLowerCase() : '';
+
+    if (searchTerms.length === 0 && !catFilter && !langFilter) return books;
+
+    return books.filter((b: any) => {
+      if (catFilter && !String(b.category || '').toLowerCase().includes(catFilter)) return false;
+      if (langFilter && !String(b.language || '').toLowerCase().includes(langFilter)) return false;
+      if (searchTerms.length > 0) {
+        const haystack = `${b.title || ''} ${b.author || ''} ${b.isbn || ''}`.toLowerCase();
+        for (const term of searchTerms) {
+          if (!haystack.includes(term)) return false;
+        }
+      }
+      return true;
+    });
+  }, [books, debouncedSearch, filterCategory, filterLanguage]);
+
   const prefixTabs = useMemo(() => {
     const counts = new Map<string, number>();
     let otherCount = 0;
@@ -103,7 +178,7 @@ export default function Books() {
       counts.set(p.prefix, 0);
     }
 
-    for (const book of books as any[]) {
+    for (const book of filteredBooks) {
       const prefix = getIsbnPrefix(book.isbn);
       if (prefix === 'Other') {
         otherCount += 1;
@@ -114,7 +189,7 @@ export default function Books() {
 
     const sortedPrefixes = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b));
     const tabs = [
-      { key: 'All', label: 'All', count: (books as any[]).length },
+      { key: 'All', label: 'All', count: filteredBooks.length },
       ...sortedPrefixes.map((prefix) => ({ key: prefix, label: prefix, count: counts.get(prefix) || 0 })),
     ];
 
@@ -123,21 +198,28 @@ export default function Books() {
     }
 
     return tabs;
-  }, [books, isbnPrefixes, activePrefixTab]);
+  }, [filteredBooks, isbnPrefixes, activePrefixTab]);
 
   const displayedBooks = useMemo(() => {
-    const filtered = activePrefixTab === 'All'
-      ? (books as any[])
-      : (books as any[]).filter((book) => getIsbnPrefix(book.isbn) === activePrefixTab);
+    const tabBooks = activePrefixTab === 'All'
+      ? filteredBooks
+      : filteredBooks.filter((book) => getIsbnPrefix(book.isbn) === activePrefixTab);
 
     if (!sortConfig || sortConfig === 'isbn-asc') {
-      return [...filtered].sort((a, b) => compareIsbnNatural(a.isbn, b.isbn));
+      return [...tabBooks].sort((a, b) => compareIsbnNatural(a.isbn, b.isbn));
     }
     if (sortConfig === 'isbn-desc') {
-      return [...filtered].sort((a, b) => compareIsbnNatural(b.isbn, a.isbn));
+      return [...tabBooks].sort((a, b) => compareIsbnNatural(b.isbn, a.isbn));
     }
-    return filtered;
-  }, [books, activePrefixTab, sortConfig]);
+    const [field, order] = sortConfig.split('-');
+    const dir = order === 'desc' ? -1 : 1;
+    return [...tabBooks].sort((a, b) =>
+      String(a[field] || '').localeCompare(String(b[field] || ''), undefined, { sensitivity: 'base' }) * dir
+    );
+  }, [filteredBooks, activePrefixTab, sortConfig]);
+
+  const visibleBooks = useMemo(() => displayedBooks.slice(0, visibleCount), [displayedBooks, visibleCount]);
+  const remainingCount = Math.max(0, displayedBooks.length - visibleBooks.length);
 
   const selectedPrefixInfo = isbnPrefixes.find((p) => p.prefix === isbnPrefix);
 
@@ -361,8 +443,8 @@ export default function Books() {
           </div>
         </div>
 
-        <div className="bg-white/60 backdrop-blur-2xl rounded-2xl shadow-xl border border-white/50 overflow-hidden">
-          <div className="overflow-x-auto pb-4">
+        <div className="bg-white/80 backdrop-blur-md rounded-2xl shadow-xl border border-white/60 overflow-hidden">
+          <div className="overflow-x-auto pb-2">
             <table className="w-full text-left border-collapse table-auto min-w-[900px]">
               <thead>
                 <tr className="bg-white/40 text-slate-600 text-xs uppercase tracking-wider border-b border-white/50 backdrop-blur-md">
@@ -376,7 +458,7 @@ export default function Books() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/40 text-sm">
-                {displayedBooks.map((book: any) => (
+                {visibleBooks.map((book: any) => (
                   <tr key={book._id} className="hover:bg-white/60 transition-colors duration-200">
                     <td className="px-3 py-3 md:p-4 text-slate-500 font-mono text-xs truncate max-w-[80px] md:max-w-[120px]">{book.isbn}</td>
                     <td className="px-3 py-3 md:p-4 text-slate-900 font-medium truncate max-w-[150px] md:max-w-[250px]" title={book.title}>{book.title}</td>
@@ -422,6 +504,29 @@ export default function Books() {
               </tbody>
             </table>
           </div>
+          {remainingCount > 0 && (
+            <div className="px-4 py-3 border-t border-slate-100 bg-white/60 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-slate-600">
+              <span>
+                Showing <strong className="text-slate-900">{visibleBooks.length}</strong> of <strong className="text-slate-900">{displayedBooks.length}</strong> books
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + 60)}
+                  className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700 transition-colors cursor-pointer"
+                >
+                  Load {Math.min(60, remainingCount)} more
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(displayedBooks.length)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-medium hover:bg-slate-50 transition-colors cursor-pointer"
+                >
+                  Show all
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {showModal && createPortal(

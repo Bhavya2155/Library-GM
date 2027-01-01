@@ -69,10 +69,10 @@ const ProtectedRoute = ({ children }: { children: ReactNode }) => {
   if (!token) return <Navigate to="/login" replace />;
   return (
     <div className="flex h-screen bg-slate-50 relative overflow-hidden">
-      {/* Decorative gradient blobs for glassmorphism backdrop with GPU acceleration */}
-      <div className="absolute top-0 -left-40 w-96 h-96 bg-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob pointer-events-none transform-gpu will-change-transform"></div>
-      <div className="absolute top-0 -right-40 w-96 h-96 bg-purple-300 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob pointer-events-none transform-gpu will-change-transform" style={{ animationDelay: '2000ms' }}></div>
-      <div className="absolute -bottom-40 left-20 w-96 h-96 bg-pink-300 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob pointer-events-none transform-gpu will-change-transform" style={{ animationDelay: '4000ms' }}></div>
+      {/* Decorative gradient blobs for glassmorphism backdrop (desktop only to keep mobile scrolling silky smooth) */}
+      <div className="hidden md:block absolute top-0 -left-40 w-96 h-96 bg-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob pointer-events-none transform-gpu will-change-transform"></div>
+      <div className="hidden md:block absolute top-0 -right-40 w-96 h-96 bg-purple-300 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob pointer-events-none transform-gpu will-change-transform" style={{ animationDelay: '2000ms' }}></div>
+      <div className="hidden md:block absolute -bottom-40 left-20 w-96 h-96 bg-pink-300 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob pointer-events-none transform-gpu will-change-transform" style={{ animationDelay: '4000ms' }}></div>
       
       <Sidebar />
       <div className="flex-1 overflow-hidden flex flex-col pt-16 md:pt-0">
@@ -103,8 +103,9 @@ function App() {
       <PWAProvider>
         <SWRConfig value={{ 
           fetcher: (url: string) => axios.get(url).then(res => res.data),
-          revalidateOnFocus: false, // Prevents excessive refetching
-          dedupingInterval: 5000 // Deduplicate requests within 5 seconds
+          revalidateOnFocus: false,
+          revalidateOnReconnect: false,
+          dedupingInterval: 30000
         }}>
           <Router>
             <Toaster position="top-right" containerStyle={{ zIndex: 99999 }} />

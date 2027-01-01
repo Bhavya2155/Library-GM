@@ -18,7 +18,6 @@ const prefetchAll = (path: string) => {
       preload('/dashboard/analytics', fetcher);
     } else if (path === '/books') {
       import('../pages/Books');
-      preload('/books?search=&sortBy=&sortOrder=asc&category=All&language=All', fetcher);
       preload('/books', fetcher);
     } else if (path === '/students') {
       import('../pages/Students');
@@ -67,6 +66,19 @@ const Sidebar = () => {
 
   const dropdownRef = useRef<HTMLDivElement>(null);
   const settingsDropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    const warmUp = () => {
+      preload('/dashboard/stats', fetcher);
+      preload('/books', fetcher);
+      preload('/circulation', fetcher);
+      preload('/students', fetcher);
+      preload('/guests', fetcher);
+    };
+    const timer = window.setTimeout(warmUp, 350);
+    return () => window.clearTimeout(timer);
+  }, [token]);
 
   const fetchStaffAccounts = async () => {
     try {

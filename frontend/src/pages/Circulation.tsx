@@ -4,7 +4,6 @@ import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { BookmarkPlus, CheckCircle, Trash2, RotateCcw, Download, Search, ChevronDown, ArrowUp, ArrowDown, Calendar, X, MoreVertical } from 'lucide-react';
 import toast from 'react-hot-toast';
-import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { formatDate } from '../utils/dateFormatter';
 import { formatName } from '../utils/nameFormatter';
@@ -310,7 +309,7 @@ export default function Circulation() {
       });
   };
 
-  const exportToExcel = () => {
+  const exportToExcel = async () => {
     const filteredRecords = records.filter(r => {
       if (statusFilter !== 'all') {
         if (statusFilter === 'overdue') {
@@ -350,6 +349,7 @@ export default function Circulation() {
       'Renewals': r.renewals
     }));
 
+    const XLSX = await import('xlsx');
     const worksheet = XLSX.utils.json_to_sheet(data);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, activeTab === 'students' ? 'Student Records' : 'Guest Records');

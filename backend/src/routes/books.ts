@@ -110,7 +110,7 @@ router.get('/', async (req, res) => {
       whereClause.language = { contains: String(language) };
     }
 
-    let orderByClause: any = { createdAt: 'desc' };
+    let orderByClause: any = undefined;
     if (sortBy) {
       const order = sortOrder === 'asc' ? 'asc' : 'desc';
       orderByClause = { [String(sortBy)]: order };
@@ -118,7 +118,17 @@ router.get('/', async (req, res) => {
 
     const books = await prisma.book.findMany({
       where: whereClause,
-      orderBy: orderByClause
+      select: {
+        id: true,
+        title: true,
+        author: true,
+        isbn: true,
+        category: true,
+        language: true,
+        quantity: true,
+        availableCopies: true
+      },
+      ...(orderByClause ? { orderBy: orderByClause } : {})
     });
     
     res.json(books.map(b => ({ ...b, _id: b.id })));
