@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import useSWR from 'swr';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
@@ -25,13 +25,16 @@ export default function Books() {
   const sortOrder = sortConfig ? sortConfig.split('-')[1] : 'asc';
   const [filterCategory, setFilterCategory] = useState('All');
   const [filterLanguage, setFilterLanguage] = useState('All');
+  const [activePrefixTab, setActivePrefixTab] = useState('All');
   const [isFilterMenuOpen, setIsFilterMenuOpen] = useState(false);
   
   const { data: books = [], mutate, isLoading } = useSWR(`/books?search=${debouncedSearch}&sortBy=${sortBy}&sortOrder=${sortOrder}&category=${filterCategory}&language=${filterLanguage}`, { keepPreviousData: true });
   const { data: isbnPrefixes = [], mutate: mutatePrefixes } = useSWR<IsbnPrefixInfo[]>('/books/isbn-prefixes');
   const [showModal, setShowModal] = useState(false);
   const sortOptions = [
-    { value: '', label: 'Default' },
+    { value: '', label: 'Default (ISBN Asc)' },
+    { value: 'isbn-asc', label: 'ISBN / ID (Asc)' },
+    { value: 'isbn-desc', label: 'ISBN / ID (Desc)' },
     { value: 'title-asc', label: 'Title (A-Z)' },
     { value: 'title-desc', label: 'Title (Z-A)' },
     { value: 'author-asc', label: 'Author (A-Z)' },
@@ -69,6 +72,69 @@ export default function Books() {
   const [isbnPrefix, setIsbnPrefix] = useState('');
   const [isbnNumber, setIsbnNumber] = useState('');
   const [originalIsbn, setOriginalIsbn] = useState('');
+
+  const getIsbnPrefix = (isbn: string): string => {
+    const trimmed = String(isbn || '').trim();
+    const match = trimmed.match(/^([A-Za-z]+)-(\d+)$/);
+    return match ? `${match[1].toUpperCase()}-` : 'Other';
+  };
+
+  const compareIsbnNatural = (a: string, b: string): number => {
+    const matchA = String(a || '').trim().match(/^([A-Za-z]+)-(\d+)$/);
+    const matchB = String(b || '').trim().match(/^([A-Za-z]+)-(\d+)$/);
+    if (matchA && matchB) {
+      const prefixCmp = matchA[1].toUpperCase().localeCompare(matchB[1].toUpperCase());
+      if (prefixCmp !== 0) return prefixCmp;
+      return parseInt(matchA[2], 10) - parseInt(matchB[2], 10);
+    }
+    if (matchA) return -1;
+    if (matchB) return 1;
+    return String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
+  };
+
+  const prefixTabs = useMemo(() => {
+    const counts = new Map<string, number>();
+    let otherCount = 0;
+
+    for (const p of isbnPrefixes) {
+      counts.set(p.prefix, 0);
+    }
+
+    for (const book of books as any[]) {
+      const prefix = getIsbnPrefix(book.isbn);
+      if (prefix === 'Other') {
+        otherCount += 1;
+      } else {
+        counts.set(prefix, (counts.get(prefix) || 0) + 1);
+      }
+    }
+
+    const sortedPrefixes = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b));
+    const tabs = [
+      { key: 'All', label: 'All', count: (books as any[]).length },
+      ...sortedPrefixes.map((prefix) => ({ key: prefix, label: prefix, count: counts.get(prefix) || 0 })),
+    ];
+
+    if (otherCount > 0 || activePrefixTab === 'Other') {
+      tabs.push({ key: 'Other', label: 'Other', count: otherCount });
+    }
+
+    return tabs;
+  }, [books, isbnPrefixes, activePrefixTab]);
+
+  const displayedBooks = useMemo(() => {
+    const filtered = activePrefixTab === 'All'
+      ? (books as any[])
+      : (books as any[]).filter((book) => getIsbnPrefix(book.isbn) === activePrefixTab);
+
+    if (!sortConfig || sortConfig === 'isbn-asc') {
+      return [...filtered].sort((a, b) => compareIsbnNatural(a.isbn, b.isbn));
+    }
+    if (sortConfig === 'isbn-desc') {
+      return [...filtered].sort((a, b) => compareIsbnNatural(b.isbn, a.isbn));
+    }
+    return filtered;
+  }, [books, activePrefixTab, sortConfig]);
 
   const selectedPrefixInfo = isbnPrefixes.find((p) => p.prefix === isbnPrefix);
 
@@ -237,8 +303,17 @@ export default function Books() {
                 onClick={() => {
                   setEditingId(null);
                   setOriginalIsbn('');
-                  setIsbnPrefix('');
-                  setIsbnNumber('');
+                  if (activePrefixTab === 'Other') {
+                    setIsbnPrefix('CUSTOM');
+                    setIsbnNumber('');
+                  } else if (activePrefixTab !== 'All') {
+                    setIsbnPrefix(activePrefixTab);
+                    const info = isbnPrefixes.find((p) => p.prefix === activePrefixTab);
+                    setIsbnNumber(info ? String(info.nextNumber) : '');
+                  } else {
+                    setIsbnPrefix('');
+                    setIsbnNumber('');
+                  }
                   setForm({ title: '', author: '', isbn: '', category: '', language: 'English', quantity: 1 });
                   setShowModal(true);
                 }}
@@ -247,6 +322,37 @@ export default function Books() {
                 <Plus size={20} /> <span>Add Book</span>
               </button>
             </div>
+          </div>
+        </div>
+
+        <div className="bg-white/60 backdrop-blur-xl rounded-2xl p-2 border border-white/50 shadow-sm overflow-x-auto custom-scrollbar">
+          <div className="flex items-center gap-1.5 min-w-max">
+            {prefixTabs.map((tab) => {
+              const isActive = activePrefixTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActivePrefixTab(tab.key)}
+                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'bg-gradient-to-r from-indigo-500 to-indigo-600 text-white shadow-md shadow-indigo-200'
+                      : 'text-slate-600 hover:bg-white/80 hover:text-indigo-600'
+                  }`}
+                >
+                  <span className={tab.key !== 'All' && tab.key !== 'Other' ? 'font-mono' : ''}>
+                    {tab.label}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                      isActive ? 'bg-white/20 text-white' : 'bg-slate-200/70 text-slate-600'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -265,7 +371,7 @@ export default function Books() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/40 text-sm">
-                {books.map((book: any) => (
+                {displayedBooks.map((book: any) => (
                   <tr key={book._id} className="hover:bg-white/60 transition-colors duration-200">
                     <td className="px-3 py-3 md:p-4 text-slate-500 font-mono text-xs truncate max-w-[80px] md:max-w-[120px]">{book.isbn}</td>
                     <td className="px-3 py-3 md:p-4 text-slate-900 font-medium truncate max-w-[150px] md:max-w-[250px]" title={book.title}>{book.title}</td>
@@ -293,9 +399,9 @@ export default function Books() {
                     </td>
                   </tr>
                 ))}
-                {isLoading && books.length === 0 && (
+                {isLoading && displayedBooks.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-slate-500">
+                    <td colSpan={7} className="p-8 text-center text-slate-500">
                       <div className="flex flex-col items-center justify-center space-y-3">
                         <div className="w-6 h-6 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
                         <p>Loading books...</p>
@@ -303,9 +409,9 @@ export default function Books() {
                     </td>
                   </tr>
                 )}
-                {!isLoading && books.length === 0 && (
+                {!isLoading && displayedBooks.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-slate-500 font-medium">No books found.</td>
+                    <td colSpan={7} className="p-8 text-center text-slate-500 font-medium">No books found.</td>
                   </tr>
                 )}
               </tbody>
