@@ -131,6 +131,12 @@ router.post('/', isAdmin, async (req, res) => {
   try {
     const { title, author, isbn, category, language, quantity } = req.body;
     const normalizedIsbn = normalizeIsbn(isbn);
+
+    const existing = await prisma.book.findUnique({ where: { isbn: normalizedIsbn }, select: { title: true } });
+    if (existing) {
+      return res.status(400).json({ error: `ISBN "${normalizedIsbn}" is already used by "${existing.title}". Please pick a vacant or after-last number.` });
+    }
+
     const book = await prisma.book.create({
       data: {
         title, author, isbn: normalizedIsbn, category, language: language || 'English', quantity: parseInt(quantity), availableCopies: parseInt(quantity)
@@ -138,7 +144,9 @@ router.post('/', isAdmin, async (req, res) => {
     });
     res.status(201).json({ ...book, _id: book.id });
   } catch (err: any) {
-    if (err.code === 'P2002') return res.status(400).json({ error: 'ISBN already exists' });
+    if (err.code === 'P2002' || String(err.message || '').includes('UNIQUE constraint failed')) {
+      return res.status(400).json({ error: 'ISBN already exists. Please pick a vacant or after-last number.' });
+    }
     res.status(400).json({ error: err.message });
   }
 });
@@ -152,7 +160,15 @@ router.put('/:id', isAdmin, async (req, res) => {
     if (!book) return res.status(404).json({ error: "Not found" });
     
     const qtyDiff = parseInt(quantity) - book.quantity;
-    const normalizedIsbn = normalizeIsbn(isbn);
+    const rawIsbn = String(isbn || '').trim();
+    const normalizedIsbn = rawIsbn === book.isbn ? book.isbn : normalizeIsbn(rawIsbn);
+
+    if (normalizedIsbn !== book.isbn) {
+      const existing = await prisma.book.findUnique({ where: { isbn: normalizedIsbn }, select: { id: true, title: true } });
+      if (existing && existing.id !== bookId) {
+        return res.status(400).json({ error: `ISBN "${normalizedIsbn}" is already used by "${existing.title}". Please pick a vacant or after-last number.` });
+      }
+    }
     
     const updated = await prisma.book.update({
       where: { id: bookId },
@@ -164,7 +180,9 @@ router.put('/:id', isAdmin, async (req, res) => {
     });
     res.json({ ...updated, _id: updated.id });
   } catch (err: any) {
-    if (err.code === 'P2002') return res.status(400).json({ error: 'ISBN already exists' });
+    if (err.code === 'P2002' || String(err.message || '').includes('UNIQUE constraint failed')) {
+      return res.status(400).json({ error: 'ISBN already exists. Please pick a vacant or after-last number.' });
+    }
     res.status(400).json({ error: err.message });
   }
 });
