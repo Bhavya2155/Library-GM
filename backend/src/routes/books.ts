@@ -7,7 +7,7 @@ router.use(auth);
 
 const normalizeIsbn = (raw: string): string => {
   const trimmed = String(raw || '').trim();
-  if (!trimmed || trimmed.startsWith('CUSTOM-')) return trimmed;
+  if (!trimmed || trimmed.startsWith('CUSTOM-') || trimmed.startsWith('ARCHIVED-')) return trimmed;
   const hyphenMatch = trimmed.match(/^([A-Za-z]+)-(\d+)$/);
   if (hyphenMatch) return `${hyphenMatch[1].toUpperCase()}-${hyphenMatch[2]}`;
   const noHyphenMatch = trimmed.match(/^([A-Za-z]+)(\d+)$/);
@@ -19,7 +19,10 @@ router.get('/isbn-prefixes', async (req, res) => {
   try {
     const books = await prisma.book.findMany({
       where: {
-        isbn: { not: { startsWith: 'CUSTOM-' } }
+        AND: [
+          { isbn: { not: { startsWith: 'CUSTOM-' } } },
+          { isbn: { not: { startsWith: 'ARCHIVED-' } } }
+        ]
       },
       select: { isbn: true }
     });
@@ -79,20 +82,23 @@ router.get('/', async (req, res) => {
   try {
     const { search, category, language, sortBy, sortOrder } = req.query;
     let whereClause: any = {
-      isbn: { not: { startsWith: 'CUSTOM-' } }
+      AND: [
+        { isbn: { not: { startsWith: 'CUSTOM-' } } },
+        { isbn: { not: { startsWith: 'ARCHIVED-' } } }
+      ]
     };
     
     if (search) {
       // Remove punctuation and split by whitespace
       const searchTerms = String(search).replace(/[.,]/g, ' ').trim().split(/\s+/);
       if (searchTerms.length > 0 && searchTerms[0] !== '') {
-        whereClause.AND = searchTerms.map(term => ({
+        whereClause.AND.push(...searchTerms.map(term => ({
           OR: [
             { title: { contains: term } },
             { author: { contains: term } },
             { isbn: { contains: term } },
           ]
-        }));
+        })));
       }
     }
     
@@ -165,12 +171,25 @@ router.put('/:id', isAdmin, async (req, res) => {
 
 router.delete('/:id', isAdmin, async (req, res) => {
   try {
-    await prisma.book.delete({ where: { id: parseInt(req.params.id) } });
-    res.json({ message: 'Deleted' });
-  } catch (err: any) {
-    if (err.code === 'P2003') {
-      return res.status(400).json({ error: 'Cannot delete: Book has circulation records.' });
+    const bookId = parseInt(req.params.id);
+    const book = await prisma.book.findUnique({ where: { id: bookId } });
+    if (!book) return res.status(404).json({ error: 'Book not found' });
+
+    const issueCount = await prisma.issuedBook.count({ where: { bookId } });
+    if (issueCount > 0) {
+      // Soft-delete from catalog so circulation history remains intact and the ISBN is freed
+      if (!book.isbn.startsWith('ARCHIVED-')) {
+        await prisma.book.update({
+          where: { id: bookId },
+          data: { isbn: `ARCHIVED-${Date.now()}-${bookId}-${book.isbn}` }
+        });
+      }
+      return res.json({ message: 'Book removed from catalog (kept in Circulation desk)', archived: true });
     }
+
+    await prisma.book.delete({ where: { id: bookId } });
+    res.json({ message: 'Book deleted', archived: false });
+  } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });

@@ -14,6 +14,7 @@ const executeTool = async (call: any, user: any) => {
         if (args.query) {
            return await prisma.book.findMany({
              where: {
+               isbn: { not: { startsWith: 'ARCHIVED-' } },
                OR: [
                  { title: { contains: args.query } },
                  { author: { contains: args.query } },
@@ -32,6 +33,7 @@ const executeTool = async (call: any, user: any) => {
            });
         }
         return await prisma.book.findMany({
+          where: { isbn: { not: { startsWith: 'ARCHIVED-' } } },
           select: {
             id: true,
             title: true,
@@ -45,7 +47,10 @@ const executeTool = async (call: any, user: any) => {
 
       case 'check_book_availability':
         return await prisma.book.findMany({
-          where: { title: { contains: args.title } },
+          where: {
+            isbn: { not: { startsWith: 'ARCHIVED-' } },
+            title: { contains: args.title }
+          },
           select: { title: true, quantity: true, availableCopies: true, category: true, author: true }
         });
 
@@ -91,7 +96,7 @@ const executeTool = async (call: any, user: any) => {
 
       case 'get_library_stats':
         const [totalBooks, activeStudents, issuedBooks] = await Promise.all([
-          prisma.book.count(),
+          prisma.book.count({ where: { isbn: { not: { startsWith: 'ARCHIVED-' } } } }),
           prisma.student.count(),
           prisma.issuedBook.count({ where: { status: 'issued' } })
         ]);

@@ -5,6 +5,12 @@ import { auth, isAdmin, isCirculationAdmin } from '../middleware/auth';
 const router = express.Router();
 router.use(auth);
 
+const formatCirculationIsbn = (isbn: string): string => {
+  if (!isbn || !isbn.startsWith('ARCHIVED-')) return isbn;
+  const match = isbn.match(/^ARCHIVED-\d+-\d+-(.+)$/) || isbn.match(/^ARCHIVED-\d+-(.+)$/);
+  return match ? match[1] : isbn;
+};
+
 router.get('/', async (req, res) => {
   try {
     const records = await prisma.issuedBook.findMany({
@@ -25,7 +31,12 @@ router.get('/', async (req, res) => {
       status: r.status,
       renewals: r.renewals,
       issuedBy: r.issuedBy,
-      bookId: r.book ? { _id: r.book.id, title: r.book.title, isbn: r.book.isbn } : null,
+      bookId: r.book ? {
+        _id: r.book.id,
+        title: r.book.title,
+        isbn: formatCirculationIsbn(r.book.isbn),
+        isArchived: r.book.isbn.startsWith('ARCHIVED-')
+      } : null,
       studentId: r.student ? { _id: r.student.id, name: r.student.name, studentId: r.student.studentId } : null,
       guestId: r.guest ? { _id: r.guest.id, name: r.guest.name } : null
     }));
@@ -53,7 +64,7 @@ router.post('/issue', async (req, res) => {
         : prisma.issuedBook.findFirst({ where: { guestId: parseInt(guestId), status: 'issued' } })
     ]);
 
-    if (!book || book.availableCopies <= 0) {
+    if (!book || book.isbn.startsWith('ARCHIVED-') || book.availableCopies <= 0) {
       throw new Error('Book not available');
     }
 

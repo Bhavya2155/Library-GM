@@ -8,6 +8,9 @@ router.get('/stats', auth, async (req, res) => {
   try {
     const totalStudents = await db.student.count();
     const booksAggr = await db.book.aggregate({
+      where: {
+        isbn: { not: { startsWith: 'ARCHIVED-' } }
+      },
       _sum: {
         quantity: true,
         availableCopies: true

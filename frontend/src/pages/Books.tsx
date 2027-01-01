@@ -226,16 +226,16 @@ export default function Books() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this book?')) return;
+    if (!window.confirm('Remove this book from the Books Catalog? (If it has circulation records, it will still be kept in the Circulation desk.)')) return;
     mutate(books.filter((b: any) => b._id !== id), false);
     try {
-      await axios.delete(`/books/${id}`);
-      toast.success('Book deleted');
+      const res = await axios.delete(`/books/${id}`);
+      toast.success(res.data?.message || 'Book deleted');
       mutate();
       mutatePrefixes();
     } catch (err: any) {
       mutate();
-      toast.error('Error deleting book');
+      toast.error(err.response?.data?.error || 'Error deleting book');
     }
   };
 
